@@ -37,7 +37,16 @@ if "exam_questions" not in st.session_state:
 if "exam_start_time" not in st.session_state:
     st.session_state.exam_start_time = None
 
-# 4. 사이드바 UI: 단원 퀘스트 맵
+# 4. API 키 검증 및 클라이언트 설정
+api_key = st.secrets.get("GROQ_API_KEY")
+if not api_key:
+    st.error("⚠️ GROQ_API_KEY가 등록되지 않았습니다. Streamlit Secrets를 확인해 주세요.")
+    st.stop()
+
+client = Groq(api_key=api_key)
+MODEL_NAME = "openai/gpt-oss-120b"
+
+# 5. 사이드바 UI: 단원 퀘스트 맵 및 교과서 패치
 st.sidebar.header("🎓 수강 과목 및 단원 퀘스트")
 st.sidebar.write("단원을 선택하고 5분 제한 고난도 1문제에 도전하세요!")
 
@@ -56,6 +65,14 @@ progress = cleared_count / total_units
 
 st.sidebar.progress(progress)
 st.sidebar.write(f"🏆 이수율: {int(progress * 100)}% ({cleared_count}/{total_units} 단원 이수)")
+
+st.sidebar.markdown("---")
+st.sidebar.header("📚 강의 자료실 (교과서 패치)")
+uploaded_file = st.sidebar.file_uploader("참고 텍스트 파일(.txt) 업로드", type=["txt", "TXT"])
+textbook_context = ""
+if uploaded_file is not None:
+    textbook_context = uploaded_file.read().decode("utf-8", errors="replace")
+    st.sidebar.success("✅ 교재 연동 완료!")
 
 st.sidebar.markdown("---")
 
@@ -79,12 +96,13 @@ if st.sidebar.button("🎯 고난도 단원 마무리 문제(1문항) 발급"):
         "- 모든 수식은 표준 LaTeX(`$`, `$$`)를 사용하고 대괄호 `[...]`나 일반 괄호 `(...)`로 감싸지 마세요.\n"
         "- 정답 및 해설은 포함하지 마세요."
     )
+    if textbook_context:
+        exam_gen_prompt += f"\n\n[참고 교과서 내용]\n{textbook_context[:4000]}"
 
     with st.spinner(f"⚡ '{selected_unit_to_test}' 고난도 1문제를 출제하는 중입니다..."):
         try:
-            client = Groq(api_key=st.secrets["GROQ_API_KEY"])
             response = client.chat.completions.create(
-                model="openai/gpt-oss-120b",
+                model=MODEL_NAME,
                 messages=[
                     {"role": "system", "content": "당신은 명쾌한 수능 출제 위원 AI입니다. 인사말과 출처 없이 [문제 1] 1문항만 출력하며, 수식은 반드시 LaTeX($ 또는 $$)를 사용하세요."},
                     {"role": "user", "content": exam_gen_prompt}
@@ -96,23 +114,6 @@ if st.sidebar.button("🎯 고난도 단원 마무리 문제(1문항) 발급"):
         except Exception as e:
             st.error(f"시험지 발급 중 오류 발생: {e}")
 
-st.sidebar.markdown("---")
-st.sidebar.header("📚 강의 자료실 (교과서 패치)")
-uploaded_file = st.sidebar.file_uploader("참고 텍스트 파일(.txt) 업로드", type=["txt", "TXT"])
-textbook_context = ""
-if uploaded_file is not None:
-    textbook_context = uploaded_file.read().decode("utf-8")
-    st.sidebar.success("✅ 교재 연동 완료!")
-
-# 5. API 키 검증 및 클라이언트 설정
-api_key = st.secrets.get("GROQ_API_KEY")
-if not api_key:
-    st.error("⚠️ GROQ_API_KEY가 등록되지 않았습니다. Streamlit Secrets를 확인해 주세요.")
-    st.stop()
-
-client = Groq(api_key=api_key)
-MODEL_NAME = "openai/gpt-oss-120b"
-
 # 6. 세션 대화 히스토리 초기화
 if "messages" not in st.session_state:
     st.session_state.messages = [
@@ -121,8 +122,10 @@ if "messages" not in st.session_state:
             "content": (
                 "당신은 대학 LMS 및 AI 튜터 '물리친다'입니다. "
                 "모든 수식은 절대 대괄호 `[...]`로 감싸지 말고 표준 LaTeX(`$`, `$$`)로만 작성하세요. "
-                "학생이 1문제 풀이를 제출하면 O/X 판정과 상세 해설을 제공하고, "
-                "정답을 맞히거나 완벽히 이해했다면 '🎉 [합격/클리어] 이 단원을 정복했습니다!' 메시지를 포함해 주세요."
+                "학생이 1문제 풀이를 제출하면 O/X 판정과 상세 해설을 제공하세요. "
+                "정답을 맞히거나 완벽히 이해해 단원을 통과한 경우에만 응답 끝에 '[단원클리어확정]' 태그와 함께 "
+                "'🎉 [합격/클리어] 이 단원을 정복했습니다!' 메시지를 포함하세요. "
+                "오답이거나 불충분한 경우에는 '[단원클리어확정]' 태그를 절대 쓰지 마세요."
             )
         }
     ]
@@ -151,13 +154,14 @@ if st.session_state.current_exam_unit and st.session_state.exam_start_time:
 
     elapsed_time = time.time() - st.session_state.exam_start_time
     remaining_time = 300 - elapsed_time  # 5분 = 300초
+    is_overtime = remaining_time <= 0
 
-    if remaining_time > 0:
+    if not is_overtime:
         mins = int(remaining_time // 60)
         secs = int(remaining_time % 60)
         st.info(f"⏱️ **남은 제한 시간: {mins}분 {secs}초** (제한시간 5분 · 1문항)")
     else:
-        st.warning("⚠️ **시험 제한 시간(5분)이 초과되었습니다!** 빠르게 답안을 제출해 주세요.")
+        st.warning("⚠️ **시험 제한 시간(5분)이 초과되었습니다!** 시간 초과 사실이 채점에 함께 반영됩니다.")
 
     with st.container():
         st.markdown(format_math_response(st.session_state.exam_questions))
@@ -172,27 +176,37 @@ if st.session_state.current_exam_unit and st.session_state.exam_start_time:
             if not student_answers.strip():
                 st.warning("⚠️ 답안을 입력해 주세요!")
             else:
+                time_status = "제한 시간(5분) 초과 후 제출" if is_overtime else f"제한 시간 내 제출 (소요 {int(elapsed_time)}초)"
                 grading_query = (
-                    f"학생이 [{st.session_state.current_exam_unit}] 고난도 단원 마무리 1문항에 대한 답안을 제출했습니다.\n"
-                    f"출제된 문제와 학생 답안을 비교하여 채점(O/X)과 상세 해설을 제공하고, 정답이면 단원 클리어를 판정해 주세요.\n\n"
+                    f"학생이 [{st.session_state.current_exam_unit}] 고난도 단원 마무리 1문항에 대한 답안을 제출했습니다 ({time_status}).\n"
+                    f"출제된 문제와 학생 답안을 비교하여 채점(O/X)과 상세 해설을 제공하고, "
+                    f"정답인 경우에만 '[단원클리어확정]' 태그와 클리어 축하 메시지를 포함해 주세요.\n\n"
+                    f"[출제된 문제]\n{st.session_state.exam_questions}\n\n"
                     f"[학생 제출 답안]\n{student_answers}"
                 )
                 st.session_state.messages.append({"role": "user", "content": grading_query})
 
                 with st.spinner("🔍 AI 교수자가 답안을 정밀 채점하는 중입니다..."):
                     try:
-                        payload = [{"role": "system", "content": st.session_state.messages[0]["content"]}]
-                        payload.extend(st.session_state.messages[1:])
+                        system_content = st.session_state.messages[0]["content"]
+                        if textbook_context:
+                            system_content += f"\n\n[참고 교과서 내용]\n{textbook_context[:4000]}"
+
+                        payload = [{"role": "system", "content": system_content}]
+                        payload.extend([m for m in st.session_state.messages[1:] if m["role"] != "system"][-6:])
                         response = client.chat.completions.create(
                             model=MODEL_NAME,
                             messages=payload,
                             temperature=0.3,
                             max_completion_tokens=4096,
                         )
-                        result_text = format_math_response(response.choices[0].message.content)
+                        raw_result = response.choices[0].message.content
+                        is_cleared_now = "[단원클리어확정]" in raw_result
+                        clean_result = raw_result.replace("[단원클리어확정]", "").strip()
+                        result_text = format_math_response(clean_result)
                         st.session_state.messages.append({"role": "assistant", "content": result_text})
 
-                        if "클리어" in result_text or "합격" in result_text:
+                        if is_cleared_now:
                             st.session_state.cleared_units[st.session_state.current_exam_unit] = True
                             st.success(f"🎉 축하합니다! [{st.session_state.current_exam_unit}] 단원이 공식 클리어(⭕)되었습니다!")
 
@@ -216,7 +230,7 @@ if user_input := st.chat_input("추가로 궁금한 개념이나 질문을 입�
 
     system_content = st.session_state.messages[0]["content"]
     if textbook_context:
-        system_content += f"\n\n[참고 교과서 내용]\n{textbook_context}"
+        system_content += f"\n\n[참고 교과서 내용]\n{textbook_context[:4000]}"
 
     payload = [{"role": "system", "content": system_content}]
     payload.extend([m for m in st.session_state.messages[1:] if m["role"] != "system"][-6:])
@@ -230,7 +244,9 @@ if user_input := st.chat_input("추가로 궁금한 개념이나 질문을 입�
                     temperature=0.3,
                     max_completion_tokens=4096,
                 )
-                ai_answer = format_math_response(response.choices[0].message.content)
+                raw_answer = response.choices[0].message.content
+                clean_answer = raw_answer.replace("[단원클리어확정]", "").strip()
+                ai_answer = format_math_response(clean_answer)
                 st.markdown(ai_answer)
                 st.session_state.messages.append({"role": "assistant", "content": ai_answer})
             except Exception as e:
