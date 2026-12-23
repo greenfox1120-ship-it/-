@@ -111,6 +111,7 @@ if st.sidebar.button("🎯 고난도 단원 마무리 문제(1문항) 발급"):
                 max_completion_tokens=4096,
             )
             st.session_state.exam_questions = response.choices[0].message.content
+            st.rerun()
         except Exception as e:
             st.error(f"시험지 발급 중 오류 발생: {e}")
 
@@ -148,20 +149,21 @@ def format_math_response(text: str) -> str:
     text = re.sub(r'(\\sqrt|\\frac)\s*,\s*', r'\1 ', text)
     return text
 
-# 8. 메인 화면: 발급된 1문제 표시 및 5분(300초) 제한 타이머 / 답안 제출
+# 8. 메인 화면: 발급된 1문제 표시 및 실시간 5분(300초) 제한 타이머 / 답안 제출
 if st.session_state.current_exam_unit and st.session_state.exam_start_time:
     st.markdown(f"### 📋 [고난도 단원 마무리 1문항] `{st.session_state.current_exam_unit}`")
 
     elapsed_time = time.time() - st.session_state.exam_start_time
-    remaining_time = 300 - elapsed_time  # 5분 = 300초
+    remaining_time = max(0.0, 300.0 - elapsed_time)  # 5분 = 300초
     is_overtime = remaining_time <= 0
 
+    timer_placeholder = st.empty()
     if not is_overtime:
         mins = int(remaining_time // 60)
         secs = int(remaining_time % 60)
-        st.info(f"⏱️ **남은 제한 시간: {mins}분 {secs}초** (제한시간 5분 · 1문항)")
+        timer_placeholder.info(f"⏱️ **남은 제한 시간: {mins}분 {secs:02d}초** (제한시간 5분 · 1문항)")
     else:
-        st.warning("⚠️ **시험 제한 시간(5분)이 초과되었습니다!** 시간 초과 사실이 채점에 함께 반영됩니다.")
+        timer_placeholder.warning("⚠️ **시험 제한 시간(5분)이 초과되었습니다!** 시간 초과 사실이 채점에 함께 반영됩니다.")
 
     with st.container():
         st.markdown(format_math_response(st.session_state.exam_questions))
@@ -208,7 +210,9 @@ if st.session_state.current_exam_unit and st.session_state.exam_start_time:
 
                         if is_cleared_now:
                             st.session_state.cleared_units[st.session_state.current_exam_unit] = True
-                            st.success(f"🎉 축하합니다! [{st.session_state.current_exam_unit}] 단원이 공식 클리어(⭕)되었습니다!")
+                            st.session_state.current_exam_unit = None
+                            st.session_state.exam_start_time = None
+                            st.success("🎉 단원이 공식 클리어(⭕)되었습니다!")
 
                         st.rerun()
                     except Exception as e:
@@ -251,3 +255,8 @@ if user_input := st.chat_input("추가로 궁금한 개념이나 질문을 입�
                 st.session_state.messages.append({"role": "assistant", "content": ai_answer})
             except Exception as e:
                 st.error(f"오류 발생: {e}")
+
+# 11. 시험 진행 중 1초마다 남은 시간 실시간 갱신
+if st.session_state.current_exam_unit and st.session_state.exam_start_time:
+    time.sleep(1)
+    st.rerun()
