@@ -86,7 +86,7 @@ if st.sidebar.button("🎯 고난도 단원 마무리 문제(1문항) 발급"):
             response = client.chat.completions.create(
                 model="openai/gpt-oss-120b",
                 messages=[
-                    {"role": "system", "content": "당신은 명쾌한 수능 출제 위원 AI입니다. 인사말과 출처 없이 [문제 1] 1문항만 출력하며, 수식은 반드시 LaTeX($ 또는 $\$)를 사용하세요."},
+                    {"role": "system", "content": "당신은 명쾌한 수능 출제 위원 AI입니다. 인사말과 출처 없이 [문제 1] 1문항만 출력하며, 수식은 반드시 LaTeX($ 또는 $$)를 사용하세요."},
                     {"role": "user", "content": exam_gen_prompt}
                 ],
                 temperature=0.3,
@@ -130,7 +130,8 @@ if "messages" not in st.session_state:
 # 7. 수식 정형화 헬퍼 함수
 def format_math_response(text: str) -> str:
     text = re.sub(r'\[\s*([a-zA-Z].*?)\s*\]', r'$$\1$$', text)
-    text = re.sub(r'([^\s])\$\$', r'\1 $$', text) text = re.sub(r'\$\$([^\s])', r'$$ \1', text)
+    text = re.sub(r'([^\s])\$\$', r'\1 $$', text)
+    text = re.sub(r'\$\$([^\s])', r'$$ \1', text)
 
     def clean_inline_math(match):
         inner = match.group(1)
@@ -207,4 +208,30 @@ for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
             st.markdown(format_math_response(msg["content"]))
 
-# 10.
+# 10. 일반 채팅 입력
+if user_input := st.chat_input("추가로 궁금한 개념이나 질문을 입력하세요!"):
+    st.session_state.messages.append({"role": "user", "content": user_input})
+    with st.chat_message("user"):
+        st.markdown(user_input)
+
+    system_content = st.session_state.messages[0]["content"]
+    if textbook_context:
+        system_content += f"\n\n[참고 교과서 내용]\n{textbook_context}"
+
+    payload = [{"role": "system", "content": system_content}]
+    payload.extend([m for m in st.session_state.messages[1:] if m["role"] != "system"][-6:])
+
+    with st.chat_message("assistant"):
+        with st.spinner("⚡ 튜터가 답변을 작성 중입니다..."):
+            try:
+                response = client.chat.completions.create(
+                    model=MODEL_NAME,
+                    messages=payload,
+                    temperature=0.3,
+                    max_completion_tokens=4096,
+                )
+                ai_answer = format_math_response(response.choices[0].message.content)
+                st.markdown(ai_answer)
+                st.session_state.messages.append({"role": "assistant", "content": ai_answer})
+            except Exception as e:
+                st.error(f"오류 발생: {e}")
